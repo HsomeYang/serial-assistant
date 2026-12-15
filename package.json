@@ -3,7 +3,7 @@
   "displayName": "串口助手",
   "description": "面向中文环境的串口助手，支持 UTF-8 / GB18030 编码、HEX 收发与日志保存。",
   "icon": "resources/icon.png",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "HsomeYang",
   "license": "MIT",
   "eslintConfig": {
@@ -61,7 +61,7 @@
         {
           "id": "serialAssistantPanel",
           "title": "串口助手",
-          "icon": "resources/icon.svg"
+          "icon": "resources/icon.png"
         }
       ]
     },
@@ -71,7 +71,7 @@
           "type": "webview",
           "id": "serialAssistant.main",
           "name": "串口监视器",
-          "icon": "resources/icon.svg"
+          "icon": "resources/icon.png"
         }
       ]
     },
@@ -79,6 +79,10 @@
       {
         "command": "serialAssistant.open",
         "title": "打开串口助手面板"
+      },
+      {
+        "command": "serialAssistant.showLog",
+        "title": "串口助手：打开运行日志"
       }
     ]
   },

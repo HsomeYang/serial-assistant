@@ -1,6 +1,7 @@
 .vscode/**
 .github/**
 docs/**
+!docs/open-serial-assistant.gif
 **/*.ts
 !dist/src/**/*.d.ts
 tsconfig.json
@@ -10,4 +11,3 @@ tsconfig.json
 **/package-lock.json
 **/*.vsix
 **/*.map
-dist/src/api.js

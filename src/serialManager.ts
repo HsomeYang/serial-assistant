@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import { SerialPort } from "serialport";
-import { LinkBase } from "./linkBase";
+import { ByteStream, LinkBase } from "./linkBase";
 
 export type { CloseHandler, DataHandler } from "./linkBase";
 
@@ -25,12 +25,15 @@ export interface OpenOptions {
   parity: Parity;
   flow: FlowControl;
   encoding: string;
+  /** 初始 DTR/RTS 电平（可选）：打开回调里第一时间设置，抢在设备采样之前 */
+  dtr?: boolean;
+  rts?: boolean;
 }
 
 /**
  * 串口收发管理。
  *
- * 解码、计数与事件分发由 LinkBase 统一处理，这里只负责连接的建立与释放。
+ * 解码与事件分发由 LinkBase 统一处理，这里只负责连接的建立与释放。
  */
 export class SerialManager extends LinkBase {
   private port: SerialPort | undefined;
@@ -56,16 +59,8 @@ export class SerialManager extends LinkBase {
     const ports = await SerialPort.list();
     // friendlyName 是 Windows 平台在运行时返回的字段，serialport 的类型声明中未包含
     return ports.map((port) => {
-      const raw = port as unknown as {
-        path: string;
-        friendlyName?: string;
-        manufacturer?: string;
-      };
-      return {
-        path: raw.path,
-        friendlyName: raw.friendlyName,
-        manufacturer: raw.manufacturer,
-      };
+      const raw = port as typeof port & { friendlyName?: string };
+      return { path: raw.path, friendlyName: raw.friendlyName, manufacturer: raw.manufacturer };
     });
   }
 
@@ -133,10 +128,18 @@ export class SerialManager extends LinkBase {
         }
 
         this.port = port;
-        this.closing = false;
         port.on("data", this.onChunk);
         port.on("error", this.onPortError);
         port.on("close", this.onPortClose);
+        // 第一时间落初始电平：部分板子在 open 后几十毫秒就采 DTR/RTS，
+        // 等宿主 postState 回推再 set 就晚了。失败不挡打开，后续手动切换仍可纠正。
+        if (options.dtr !== undefined || options.rts !== undefined) {
+          try {
+            port.set({ dtr: options.dtr, rts: options.rts }, () => undefined);
+          } catch {
+            // 忽略：电平可在连接后由界面重新推送
+          }
+        }
         resolve();
       });
     });
@@ -164,13 +167,24 @@ export class SerialManager extends LinkBase {
 
     return new Promise<void>((resolve) => {
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
       const finish = (): void => {
         if (settled) {
           return;
         }
         settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         resolve();
       };
+
+      // 驱动无响应时兜底，避免 close 永久挂起把界面卡在「已连接」
+      timer = setTimeout(() => {
+        this.destroyQuietly(port);
+        finish();
+      }, 1500);
 
       try {
         port.close((error: Error | null) => {
@@ -183,30 +197,21 @@ export class SerialManager extends LinkBase {
         this.destroyQuietly(port);
         finish();
       }
-
-      // 驱动无响应时兜底，避免 close 永久挂起把界面卡在「已连接」
-      setTimeout(() => {
-        this.destroyQuietly(port);
-        finish();
-      }, 1500);
     });
   }
 
-  public write(data: Buffer): Promise<void> {
-    const port = this.port;
-    if (!port || !port.isOpen) {
-      return Promise.reject(new Error("串口未打开"));
-    }
+  /** 当前实际打开用的波特率，供界面在面板重建后回填 */
+  public get baudRate(): number | undefined {
+    return this.port?.baudRate;
+  }
 
-    return new Promise<void>((resolve, reject) => {
-      port.write(data, (error: Error | null | undefined) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve();
-      });
-    });
+  /** 底层写侧流：仅在串口打开时可用 */
+  protected get writable(): ByteStream | undefined {
+    return this.isOpen ? this.port : undefined;
+  }
+
+  protected get closedMessage(): string {
+    return "串口未打开";
   }
 
   /**

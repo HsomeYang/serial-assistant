@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import * as net from "net";
-import { LinkBase } from "./linkBase";
+import { ByteStream, LinkBase } from "./linkBase";
 
 /** 连接建立的超时时间：必须小于界面 12 秒的「打开超时」兜底，否则用户只看到超时而不知原因 */
 const CONNECT_TIMEOUT = 8000;
@@ -11,7 +11,7 @@ const CONNECT_TIMEOUT = 8000;
  * TCP 连接管理，对外接口与 SerialManager 保持一致。
  *
  * 用于监视网络侧的数据流：ESP32 的 WiFi 日志、串口服务器转发的串口数据等。
- * 解码、计数与事件分发由 LinkBase 统一处理，这里只负责连接的建立与释放。
+ * 解码与事件分发由 LinkBase 统一处理，这里只负责连接的建立与释放。
  */
 export class TcpManager extends LinkBase {
   // 连接中与已连接都由该字段持有，close() 才能取消进行中的 connect
@@ -20,8 +20,12 @@ export class TcpManager extends LinkBase {
   // 防止 error 与 close 重复上报
   private closing = false;
   private target = "";
-  // 连接被取消时用来结算仍在等待的 open()，否则调用方会永久 await
+  // 连接被取消时用来结算仍在等待的 open()/listen()，否则调用方会永久 await
   private pendingCancel: ((error: Error) => void) | undefined;
+  // 监听模式：server 持有、已有对端连接时拒绝第二个；对端断开后自动重回监听
+  private server: net.Server | undefined;
+  private listenPort = 0;
+  private listenHost = "127.0.0.1";
 
   private readonly onChunk = (chunk: Buffer): void => this.handleChunk(chunk);
   private readonly onSocketError = (error: Error): void => this.handleClosed(error.message);
@@ -31,9 +35,14 @@ export class TcpManager extends LinkBase {
     return this.connected && this.socket !== undefined && !this.socket.destroyed;
   }
 
-  /** 连接中或已连接，用于拒绝重复发起连接 */
+  /** 连接中、已连接或监听中，用于拒绝重复发起连接 */
   public get busy(): boolean {
-    return this.socket !== undefined;
+    return this.socket !== undefined || this.server !== undefined;
+  }
+
+  /** 是否处于监听模式（已建 server 或等对端期间） */
+  public get listening(): boolean {
+    return this.server !== undefined;
   }
 
   public get openedPath(): string | undefined {
@@ -102,12 +111,7 @@ export class TcpManager extends LinkBase {
         }
 
         this.connected = true;
-        // 小包实时日志关掉 Nagle，避免多出几十毫秒延迟；KeepAlive 用于发现半开连接
-        socket.setNoDelay(true);
-        socket.setKeepAlive(true, 10000);
-        socket.on("data", this.onChunk);
-        socket.on("error", this.onSocketError);
-        socket.on("close", this.onSocketClose);
+        this.attachSocket(socket);
         resolve();
       });
     });
@@ -118,12 +122,24 @@ export class TcpManager extends LinkBase {
     this.socket = undefined;
     this.connected = false;
     this.closing = true;
+    this.listenPort = 0;
 
     // 连接中的 open() 必须一并结算，否则调用方会永久 await、打开流程再也进不去
     const cancel = this.pendingCancel;
     this.pendingCancel = undefined;
     if (cancel) {
       cancel(new Error("连接已取消"));
+    }
+
+    // 监听模式：先关 server（不再接新连接）再断开当前对端
+    const server = this.server;
+    this.server = undefined;
+    if (server) {
+      try {
+        server.close();
+      } catch {
+        // 已关过，忽略
+      }
     }
 
     if (!socket) {
@@ -161,21 +177,92 @@ export class TcpManager extends LinkBase {
     });
   }
 
-  public write(data: Buffer): Promise<void> {
-    const socket = this.socket;
-    if (!this.isOpen || !socket) {
-      return Promise.reject(new Error("连接未建立"));
+  /** 底层写侧流：仅在连接建立时可用 */
+  protected get writable(): ByteStream | undefined {
+    return this.isOpen ? this.socket : undefined;
+  }
+
+  protected get closedMessage(): string {
+    return "连接未建立";
+  }
+
+  /**
+   * 监听模式：在本机 bindHost:port 上等对端连入（只接一个）。
+   * listen 成功即 resolve（不等对端）；对端连入后数据/写入走同一套回调。
+   * 对端断开时自动回到监听等待下一个（除非 close() 已关）。重复 listen 直接 reject。
+   */
+  public listen(port: number, bindHost: string, encoding: string): Promise<void> {
+    if (this.busy) {
+      return Promise.reject(new Error("已在连接或监听中，请先断开"));
     }
+    this.setEncoding(encoding);
+    this.closing = false;
+    this.listenPort = port;
+    this.listenHost = bindHost;
+    this.target = bindHost + ":" + port;
 
     return new Promise<void>((resolve, reject) => {
-      socket.write(data, (error?: Error | null) => {
-        if (error) {
-          reject(error);
+      const server = net.createServer();
+      this.server = server;
+      let settled = false;
+      const fail = (error: Error): void => {
+        if (settled) {
           return;
         }
+        settled = true;
+        this.pendingCancel = undefined;
+        try {
+          server.close();
+        } catch {
+          // 忽略
+        }
+        if (this.server === server) {
+          this.server = undefined;
+          this.listenPort = 0;
+        }
+        reject(error);
+      };
+      // 监听启动中也可能被 close() 取消：登记取消函数，避免打开流程永久 await
+      this.pendingCancel = fail;
+      server.once("error", fail);
+      server.on("connection", (sock) => {
+        // 只接一个：server 已关闭或已有对端时直接断开新连入者
+        if (this.server !== server || this.isOpen) {
+          sock.destroy();
+          return;
+        }
+        this.adoptSocket(sock);
+      });
+      server.listen(port, bindHost, () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        this.pendingCancel = undefined;
+        server.removeListener("error", fail);
+        server.on("error", () => undefined);
         resolve();
       });
     });
+  }
+
+  /** 给已连接 socket 挂上收发监听与低延迟选项（主动连接与监听接入共用） */
+  private attachSocket(socket: net.Socket): void {
+    // 小包实时日志关掉 Nagle，避免多出几十毫秒延迟；KeepAlive 用于发现半开连接
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, 10000);
+    socket.on("data", this.onChunk);
+    socket.on("error", this.onSocketError);
+    socket.on("close", this.onSocketClose);
+  }
+
+  /** 把已接受的 socket 纳入收发：关闭时若还在监听则自动等下一个 */
+  private adoptSocket(sock: net.Socket): void {
+    this.socket = sock;
+    this.connected = true;
+    this.closing = false;
+    this.target = sock.remoteAddress ? sock.remoteAddress + ":" + (sock.remotePort ?? "") : this.target;
+    this.attachSocket(sock);
   }
 
   private handleClosed(reason?: string): void {
@@ -190,6 +277,10 @@ export class TcpManager extends LinkBase {
     this.detach(socket);
     this.destroyQuietly(socket);
 
+    // 监听模式对端断开：不清 server，自动回到「等待下一个」；宿主层不走退避重连
+    if (this.server && this.listenPort > 0) {
+      this.target = this.listenHost + ":" + this.listenPort;
+    }
     this.emitClosed(reason);
   }
 

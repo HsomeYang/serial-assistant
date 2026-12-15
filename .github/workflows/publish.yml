@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +44,12 @@ jobs:
       - name: Warn missing VSCE_PAT
         if: env.VSCE_PAT == ''
         run: echo "::warning::VSCE_PAT secret is not configured; skipped VS Marketplace publish."
+      - name: Publish to Open VSX
+        if: env.OVSX_PAT != ''
+        run: npx --yes ovsx@1.5.0 publish "${{ steps.pkg.outputs.file }}"
+      - name: Warn missing OVSX_PAT
+        if: env.OVSX_PAT == ''
+        run: echo "::warning::OVSX_PAT secret is not configured; skipped Open VSX publish."
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

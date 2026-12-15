@@ -14,6 +14,7 @@
 
 - CI 流水线失效：`ci.yml` 与 `publish.yml` 仍执行已随测试删除的 `npm test`，会在构建后失败；已移除该步骤，并清理 `.vscodeignore` 中无用的 `dist/test/**` 与空的 `test/` 目录。
 - 发布流程整理：`publish.yml` 增加标签与 `package.json` 版本一致性校验、支持 Actions 手动触发、GitHub Release 重复执行时更新附件，并在缺少 `VSCE_PAT` 时输出明确警告；README 补充开发与发布说明，锁文件根版本同步为 `0.2.0`。
+- Open VSX 发布：`publish.yml` 增加 Open VSX 发布步骤（配置 `OVSX_PAT` 时自动执行，缺少时输出警告）；`0.2.0` 已上架 [Open VSX](https://open-vsx.org/extension/HsomeYang/serial-assistant)，README 安装说明补充 Open VSX 入口。
 - 发送失败回填多行内容后同步调用 `autoGrow()`，输入框高度不再停留在单行。
 - 逻辑复核修复：打开失败或面板重建恢复偏好时，不再用宿主的旧连接方式覆盖界面刚选的「串口 / TCP」；TCP 监听启动中执行关闭可立即取消，不再让打开流程永久等待；AUTO 波特率探测期间手动关闭/拔出会立即中止，且采样等待不再空转占 CPU；选文件/读文件期间防连点并发启动两份 X/YMODEM 传输，断开或切换连接后取消本次发送；端口轮询停表/重启后旧轮询链不再续期叠加定时器；`stopMonitoringTCPConnection` 按本端目标整串匹配标签，支持监听模式与 IPv6 地址。
 - 自动追底：按用户要求，新数据到达或发送指令追加可见记录后统一滚到最新底部（不再因此前滚上去而不追底）；已在底部时不重复写 `scrollTop`，滚回底部保持跟随。全量重绘（切模式/过滤/切回面板）保留「此前贴底才滚底」的判定。

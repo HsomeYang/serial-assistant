@@ -18,7 +18,7 @@
 
 ## 安装
 
-- **商店**：扩展视图搜索「串口助手」，或[打开商店页面](https://marketplace.visualstudio.com/items?itemName=HsomeYang.serial-assistant)
+- **商店**：VS Code 系列在扩展视图搜索「串口助手」，或[打开商店页面](https://marketplace.visualstudio.com/items?itemName=HsomeYang.serial-assistant)；使用 Open VSX 的 IDE（TRAE / CodeBuddy / Cursor 等）可搜索「串口助手」或[打开 Open VSX 页面](https://open-vsx.org/extension/HsomeYang/serial-assistant)
 - **VSIX**：`code --install-extension dist/serial-assistant-0.2.0.vsix`；TRAE / CodeBuddy 等衍生 IDE 用「扩展视图 → `...` → 从 VSIX 安装」
 
 装完按 `Ctrl+Shift+P` → `Developer: Reload Window` 重载窗口。
@@ -50,7 +50,7 @@
 
 VS Code 1.75 及以上，以及 TRAE、CodeBuddy、Cursor、VSCodium 等衍生 IDE（内核 ≥ 1.75）。只用标准扩展 API，不依赖市场专有能力；串口驱动 `serialport` 13 走 N-API 预编译二进制，无需按 IDE 重编。面板内联脚本保持精简（约 37.2 KB），不引入额外运行时依赖。
 
-从商店搜不到时，说明该 IDE 使用 Open VSX 而非微软市场，手动装 vsix 即可。
+TRAE、CodeBuddy、Cursor 等衍生 IDE 通常使用 Open VSX，可在其扩展视图搜索「串口助手」或手动安装 vsix；VS Code 系列使用微软市场。
 
 ## 常见问题
 
@@ -85,7 +85,7 @@ npm run package    # 生成 dist/serial-assistant-<版本>.vsix
 
 演示动图由 `python docs/generate_open_gif.py` 生成（需要 Pillow），更多技术约定见 `docs/开发备忘.md`。
 
-发布：同步更新 `package.json` 的 `version` 与 `CHANGELOG.md`，提交并推送 `main`，再创建并推送与版本一致的标签（如 `v0.2.0`）。`.github/workflows/publish.yml` 会校验标签版本、打包并创建 GitHub Release；在仓库 Secrets 配置带 Marketplace 发布权限的 `VSCE_PAT` 后同时发布到 VS Code Marketplace。已有标签补发布时，可在 Actions 中手动触发 Publish 并选择对应标签，或重跑该标签的 Publish 运行。
+发布：同步更新 `package.json` 的 `version` 与 `CHANGELOG.md`，提交并推送 `main`，再创建并推送与版本一致的标签（如 `v0.2.0`）。`.github/workflows/publish.yml` 会校验标签版本、打包并创建 GitHub Release；配置 `VSCE_PAT` 时发布到 VS Code Marketplace，配置 `OVSX_PAT` 时发布到 Open VSX。已有标签补发布时，可在 Actions 中手动触发 Publish 并选择对应标签，或重跑该标签的 Publish 运行。
 
 ## 反馈与许可
 
